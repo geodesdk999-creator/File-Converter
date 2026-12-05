@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Image Converter</title>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--text:#1c1c1a;--muted:#6b6b66;--line:#d9d9d4;--accent:#2d5be3;--on:#fff;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161615;--card:#212120;--text:#f0f0ec;--muted:#9a9a94;--line:#3a3a37;--accent:#6c8cff;--on:#10101a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#161615;--card:#212120;--text:#f0f0ec;--muted:#9a9a94;--line:#3a3a37;--accent:#6c8cff;--on:#10101a;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:640px;margin:0 auto;padding:20px 16px}
+h1{font-size:1.4rem;margin:0 0 16px}
+#drop{border:2px dashed var(--line);border-radius:12px;background:var(--card);padding:28px 16px;text-align:center;color:var(--muted);cursor:pointer}
+#drop.over{border-color:var(--accent)}
+#view{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:none}
+#view img{display:block;max-width:100%;max-height:60vh;margin:0 auto;border-radius:6px;
+background:repeating-conic-gradient(#8884 0 25%,transparent 0 50%) 0 0/16px 16px}
+#info{margin-top:8px;font-size:.85rem;color:var(--muted);text-align:center;word-break:break-all}
+.row{display:none;gap:8px;margin-top:16px}
+select,button{font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+select{flex:1}
+button{background:var(--accent);color:var(--on);border:0;font-weight:600;flex:1}
+button:disabled{opacity:.5}
+#msg{margin-top:10px;font-size:.9rem;color:var(--muted);text-align:center}
+</style>
+</head>
+<body>
+<main>
+  <h1>Image Converter</h1>
+  <div id="drop">Tap to choose an image, or drop one here</div>
+  <input id="file" type="file" accept="image/*" hidden>
+  <div id="view"><img id="img" alt="Preview"><div id="info"></div></div>
+  <div class="row" id="row">
+    <select id="fmt">
+      <option value="png">PNG</option>
+      <option value="jpeg">JPG</option>
+      <option value="webp">WebP</option>
+      <option value="bmp">BMP</option>
+      <option value="tiff">TIFF</option>
+      <option value="ico">ICO</option>
+    </select>
+    <button id="go">Convert &amp; download</button>
+  </div>
+  <div id="msg"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let image=null,name='image';
+
+function load(f){
+  if(!f)return;
+  name=f.name.replace(/\.[^.]+$/,'')||'image';
+  const url=URL.createObjectURL(f),im=new Image();
+  im.onload=()=>{
+    image=im;
+    $('img').src=url;
+    $('info').textContent=f.name+' · '+(im.naturalWidth||'?')+' × '+(im.naturalHeight||'?')+' · '+(f.size/1024).toFixed(1)+' KB';
+    $('view').style.display='block';$('row').style.display='flex';$('msg').textContent='';
+  };
+  im.onerror=()=>{$('msg').textContent='This browser can’t read that image type.'};
+  im.src=url;
+}
+
+function canvasOf(w,h,bg){
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  const x=c.getContext('2d');
+  if(bg){x.fillStyle=bg;x.fillRect(0,0,w,h)}
+  x.drawImage(image,0,0,w,h);
+  return c;
+}
+const blobOf=(c,type,q)=>new Promise(r=>c.toBlob(r,type,q));
+
+function bmp(c){
+  const w=c.width,h=c.height,px=c.getContext('2d').getImageData(0,0,w,h).data;
+  const buf=new ArrayBuffer(54+w*h*4),d=new DataView(buf);
+  d.setUint8(0,66);d.setUint8(1,77);d.setUint32(2,buf.byteLength,true);d.setUint32(10,54,true);
+  d.setUint32(14,40,true);d.setInt32(18,w,true);d.setInt32(22,h,true);
+  d.setUint16(26,1,true);d.setUint16(28,32,true);d.setUint32(34,w*h*4,true);
+  d.setUint32(38,2835,true);d.setUint32(42,2835,true);
+  let o=54;
+  for(let y=h-1;y>=0;y--)for(let x=0;x<w;x++){
+    const i=(y*w+x)*4;
+    d.setUint8(o++,px[i+2]);d.setUint8(o++,px[i+1]);d.setUint8(o++,px[i]);d.setUint8(o++,px[i+3]);
+  }
+  return new Blob([buf],{type:'image/bmp'});
+}
+
+function tiff(c){
+  const w=c.width,h=c.height,px=c.getContext('2d').getImageData(0,0,w,h).data;
+  const buf=new ArrayBuffer(154+px.length),d=new DataView(buf);
+  d.setUint16(0,0x4949,true);d.setUint16(2,42,true);d.setUint32(4,8,true);d.setUint16(8,11,true);
+  let o=10;
+  const e=(tag,type,count,val)=>{
+    d.setUint16(o,tag,true);d.setUint16(o+2,type,true);d.setUint32(o+4,count,true);
+    if(type===3&&count===1)d.setUint16(o+8,val,true);else d.setUint32(o+8,val,true);
+    o+=12;
+  };
+  e(256,4,1,w);e(257,4,1,h);e(258,3,4,146);e(259,3,1,1);e(262,3,1,2);e(273,4,1,154);
+  e(277,3,1,4);e(278,4,1,h);e(279,4,1,px.length);e(284,3,1,1);e(338,3,1,2);
+  for(let i=0;i<4;i++)d.setUint16(146+i*2,8,true);
+  new Uint8Array(buf,154).set(px);
+  return new Blob([buf],{type:'image/tiff'});
+}
+
+async function ico(){
+  const w0=image.naturalWidth||256,h0=image.naturalHeight||256,s=Math.min(1,256/Math.max(w0,h0));
+  const w=Math.max(1,Math.round(w0*s)),h=Math.max(1,Math.round(h0*s));
+  const png=new Uint8Array(await (await blobOf(canvasOf(w,h),'image/png')).arrayBuffer());
+  const head=new DataView(new ArrayBuffer(22));
+  head.setUint16(2,1,true);head.setUint16(4,1,true);
+  head.setUint8(6,w>=256?0:w);head.setUint8(7,h>=256?0:h);
+  head.setUint16(10,1,true);head.setUint16(12,32,true);
+  head.setUint32(14,png.length,true);head.setUint32(18,22,true);
+  return new Blob([head.buffer,png],{type:'image/x-icon'});
+}
+
+async function convert(){
+  const f=$('fmt').value,w=image.naturalWidth||1024,h=image.naturalHeight||1024;
+  if(f==='ico')return [await ico(),'ico'];
+  if(f==='jpeg')return [await blobOf(canvasOf(w,h,'#fff'),'image/jpeg',0.92),'jpg'];
+  const c=canvasOf(w,h);
+  if(f==='bmp')return [bmp(c),'bmp'];
+  if(f==='tiff')return [tiff(c),'tiff'];
+  const b=await blobOf(c,'image/'+f);
+  if(!b||b.type!=='image/'+f)throw new Error('This browser can’t export '+f.toUpperCase()+'.');
+  return [b,f];
+}
+
+$('go').onclick=async()=>{
+  if(!image)return;
+  $('go').disabled=true;$('msg').textContent='Converting…';
+  try{
+    const [blob,ext]=await convert(),a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);a.download=name+'.'+ext;
+    document.body.appendChild(a);a.click();a.remove();
+    $('msg').textContent='Done: '+name+'.'+ext+' ('+(blob.size/1024).toFixed(1)+' KB)';
+  }catch(err){$('msg').textContent=err.message||'Conversion failed.'}
+  $('go').disabled=false;
+};
+
+$('drop').onclick=()=>$('file').click();
+$('file').onchange=e=>load(e.target.files[0]);
+['dragover','dragenter'].forEach(t=>$('drop').addEventListener(t,e=>{e.preventDefault();$('drop').classList.add('over')}));
+['dragleave','drop'].forEach(t=>$('drop').addEventListener(t,e=>{e.preventDefault();$('drop').classList.remove('over')}));
+$('drop').addEventListener('drop',e=>load(e.dataTransfer.files[0]));
+</script>
+</body>
+</html>
